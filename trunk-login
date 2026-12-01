@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Points the account's outbound trunk at a Vobiz trunk (you type its domain, login and caller number), then places a test call.
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
+set -euo pipefail
+cd /opt/limechat-voice
+setting() { sudo grep "^$1=" .env | cut -d= -f2- | tr -d "'\""; }
+account=$(setting ACCOUNT_ID)
+mongo_pass=$(setting MONGO_PASSWORD)
+key=$(setting LIVEKIT_API_KEY)
+secret=$(setting LIVEKIT_API_SECRET)
+
+read -r -p "Vobiz trunk domain (like ab12cd34.sip.vobiz.ai): " domain < /dev/tty
+read -r -p "Vobiz trunk username: " user < /dev/tty
+read -r -p "Vobiz trunk password (shown as you type): " pass < /dev/tty
+read -r -p "Polycab caller number (like +917971442428): " number < /dev/tty
+domain=$(echo "$domain" | tr -d ' ' | sed 's#^sip:##')
+number=$(echo "$number" | tr -d ' -')
+[[ $domain == *.sip.vobiz.ai ]] || { echo "The domain should end in .sip.vobiz.ai"; exit 1; }
+[[ $number =~ ^\+[0-9]{10,15}$ ]] || { echo "Type the number with + and the country code"; exit 1; }
+
+trunk=$(sudo docker compose exec -T mongo mongosh --quiet -u voice -p "$mongo_pass" --authenticationDatabase admin bot_management \
+  --eval "print(db.tenant_sip_mappings.findOne({tenant_id: '$account'}).outgoing_sip)" </dev/null)
+lk() { sudo docker run --rm --network host livekit/livekit-cli:v2.19.4 "$@" --url http://127.0.0.1:7880 --api-key "$key" --api-secret "$secret" </dev/null; }
+lk sip outbound update --id "$trunk" --address "$domain" --numbers "$number" --auth-user "$user" --auth-pass "$pass" --transport tcp >/dev/null
+echo "trunk $trunk: $(lk sip outbound list | grep "$trunk" | awk -F'│' '{gsub(/ /, ""); print $4 " | " $5 " | " $6 " | " $7}')"
+
+# keep .env in step with the trunk
+sudo env DOMAIN_="$domain" USER_="$user" PASS_="$pass" NUMBER_="$number" python3 - <<'PY'
+import os, re
+path = "/opt/limechat-voice/.env"
+text = open(path).read()
+quote = lambda v: v if re.fullmatch(r"[A-Za-z0-9._@:+-]*", v) else "'" + v.replace("'", "'\\''") + "'"
+for name, var in (("VOBIZ_SIP_ADDRESS", "DOMAIN_"), ("VOBIZ_SIP_USERNAME", "USER_"),
+                  ("VOBIZ_SIP_PASSWORD", "PASS_"), ("CALLER_ID", "NUMBER_")):
+    text = re.sub(rf"^{name}=.*$", lambda _: f"{name}={quote(os.environ[var])}", text, flags=re.M)
+open(path, "w").write(text)
+PY
+echo "saved in .env"
+
+curl -sL kietshukishima.github.io/vm/testcall | bash
+}
