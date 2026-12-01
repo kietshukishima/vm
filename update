@@ -2,7 +2,7 @@
 # Moves LimeChat Voice to the version below: kit files from the spacy image, then deploy (rolls back if unhealthy).
 set -euo pipefail
 REG=acrlcpub.azurecr.io
-SPACY=f13b5361
+SPACY=b10961f9
 
 cd /opt/limechat-voice
 sudo docker run --rm -v "$PWD":/out "$REG/onprem/spacy-voice:$SPACY" sh -c 'cp -r /kit/. /out/ && chmod +x /out/*.sh'

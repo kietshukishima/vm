@@ -12,6 +12,8 @@ check lcvoice http://127.0.0.1:7999/api/v1/health
 check bot http://127.0.0.1:8081/
 domain=$(sudo grep '^DOMAIN=' .env | cut -d= -f2)
 printf '%-8s %s\n' site "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$domain:443:127.0.0.1" "https://$domain/")"
+lan=$(hostname -I | cut -d' ' -f1)
+printf '%-8s %s\n' "site $lan" "$(curl -sk -o /dev/null -w '%{http_code} %{size_download}b' --max-time 5 "https://$lan/")"
 
 echo "== bot"
 sudo docker compose logs --no-log-prefix voice-worker 2>&1 | grep -o 'registered worker.*' | tail -1 | cut -c1-90
