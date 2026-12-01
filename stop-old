@@ -5,7 +5,7 @@ set -euo pipefail
 echo "running containers:"
 sudo docker ps --format '        {{.Names}}  ({{.Image}})'
 echo "their compose folders:"
-sudo docker ps --format '{{index .Labels "com.docker.compose.project.working_dir"}}' | sort -u | sed '/^$/d; s/^/        /'
+sudo docker ps --format '{{.Label "com.docker.compose.project.working_dir"}}' | sort -u | sed '/^$/d; s/^/        /' || true
 free -m | awk '/Mem:/{printf "ram     available before: %.1fG\n",$7/1024}'
 read -r -p "Stop ALL of these? Type YES: " answer < /dev/tty
 [ "$answer" = "YES" ] || { echo "nothing changed"; exit 0; }
