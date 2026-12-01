@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Read-only network check for phone calls: can this VM reach the Vobiz SIP server over UDP and TCP, and does UDP leave at all.
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
+set -euo pipefail
+cd /opt/limechat-voice
+host=$(sudo grep '^VOBIZ_SIP_ADDRESS=' .env | cut -d= -f2- | tr -d "'\"")
+tag=$(sudo grep '^SPACY_TAG=' .env | cut -d= -f2)
+echo "public IP (web): $(curl -4 -s -m 5 https://ifconfig.me || echo unknown)"
+curl -sL kietshukishima.github.io/vm/sipprobe.py -o /tmp/sipprobe.py
+sudo docker run --rm --network host -v /tmp/sipprobe.py:/probe.py:ro "acrlcpub.azurecr.io/onprem/spacy-voice:$tag" \
+  python /probe.py "$host" </dev/null
+}
