@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Moves LimeChat Voice to the version below: kit files from the spacy image, then deploy (rolls back if unhealthy).
+set -euo pipefail
+REG=acrlcpub.azurecr.io
+SPACY=f13b5361
+
+cd /opt/limechat-voice
+sudo docker run --rm -v "$PWD":/out "$REG/onprem/spacy-voice:$SPACY" sh -c 'cp -r /kit/. /out/ && chmod +x /out/*.sh'
+sudo ./deploy.sh spacy=$SPACY
+# Caddy reads its file only at start
+sudo docker compose up -d --no-deps --force-recreate caddy
+curl -sL kietshukishima.github.io/vm/status | bash
