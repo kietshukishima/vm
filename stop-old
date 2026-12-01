@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Stops the previous vendor's containers and keeps them from restarting on reboot.
+# Nothing is deleted: "sudo docker start <name>" brings any of them back.
+set -euo pipefail
+echo "running containers:"
+sudo docker ps --format '        {{.Names}}  ({{.Image}})'
+echo "their compose folders:"
+sudo docker ps --format '{{index .Labels "com.docker.compose.project.working_dir"}}' | sort -u | sed '/^$/d; s/^/        /'
+free -m | awk '/Mem:/{printf "ram     available before: %.1fG\n",$7/1024}'
+read -r -p "Stop ALL of these? Type YES: " answer < /dev/tty
+[ "$answer" = "YES" ] || { echo "nothing changed"; exit 0; }
+ids=$(sudo docker ps -q)
+[ -n "$ids" ] || { echo "nothing running"; exit 0; }
+sudo docker update --restart=no $ids >/dev/null
+sudo docker stop $ids >/dev/null
+sleep 3
+sudo docker ps -a --format '        {{.Names}}  {{.Status}}'
+free -m | awk '/Mem:/{printf "ram     available after:  %.1fG\n",$7/1024}'
+echo "stopped; data and files untouched"
