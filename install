@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Installs LimeChat Voice into /opt/limechat-voice: registry login, settings, kit, then bootstrap.
+set -euo pipefail
+REG=acrlcpub.azurecr.io
+CLIENT=${CLIENT:-polycab}
+DIR=/opt/limechat-voice
+
+if ! sudo grep -q "$REG" /root/.docker/config.json 2>/dev/null; then
+  read -r -p "registry user: " user < /dev/tty
+  read -r -s -p "registry password: " pass < /dev/tty
+  echo
+  printf '%s' "$pass" | sudo docker login "$REG" -u "$user" --password-stdin
+fi
+
+sudo mkdir -p "$DIR"
+cd "$DIR"
+if [ ! -f .env ]; then
+  sudo docker run --rm -v "$DIR":/out "$REG/onprem/$CLIENT-env:current" cp /.env /out/.env
+fi
+tag=$(sudo grep '^SPACY_TAG=' .env | cut -d= -f2)
+sudo docker run --rm -v "$DIR":/out "$REG/onprem/spacy-voice:$tag" sh -c 'cp -r /kit/. /out/ && chmod +x /out/*.sh'
+sudo ./bootstrap.sh
