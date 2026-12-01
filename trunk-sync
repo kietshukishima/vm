@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Takes the Vobiz login and caller ID from the latest settings image, points the outbound trunk at them (TCP), then places a test call.
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
+set -euo pipefail
+REG=acrlcpub.azurecr.io
+CLIENT=${CLIENT:-polycab}
+cd /opt/limechat-voice
+setting() { sudo grep "^$1=" .env | cut -d= -f2- | tr -d "'\""; }
+account=$(setting ACCOUNT_ID)
+mongo_pass=$(setting MONGO_PASSWORD)
+key=$(setting LIVEKIT_API_KEY)
+secret=$(setting LIVEKIT_API_SECRET)
+
+sudo docker pull -q "$REG/onprem/$CLIENT-env:current" >/dev/null
+sudo docker run --rm "$REG/onprem/$CLIENT-env:current" cat /.env | sudo python3 -c '
+import re, sys
+fresh = sys.stdin.read()
+path = "/opt/limechat-voice/.env"
+text = open(path).read()
+for name in ("VOBIZ_SIP_ADDRESS", "VOBIZ_SIP_USERNAME", "VOBIZ_SIP_PASSWORD", "CALLER_ID"):
+    line = re.search(rf"^{name}=.*$", fresh, flags=re.M).group(0)
+    text = re.sub(rf"^{name}=.*$", lambda _: line, text, flags=re.M)
+open(path, "w").write(text)
+'
+echo "saved the new Vobiz login in .env"
+
+trunk=$(sudo docker compose exec -T mongo mongosh --quiet -u voice -p "$mongo_pass" --authenticationDatabase admin bot_management \
+  --eval "print(db.tenant_sip_mappings.findOne({tenant_id: '$account'}).outgoing_sip)" </dev/null)
+lk() { sudo docker run --rm --network host livekit/livekit-cli:v2.19.4 "$@" --url http://127.0.0.1:7880 --api-key "$key" --api-secret "$secret" </dev/null; }
+lk sip outbound update --id "$trunk" --address "$(setting VOBIZ_SIP_ADDRESS)" --numbers "$(setting CALLER_ID)" \
+  --auth-user "$(setting VOBIZ_SIP_USERNAME)" --auth-pass "$(setting VOBIZ_SIP_PASSWORD)" --transport tcp >/dev/null
+echo "trunk $trunk: $(lk sip outbound list | grep "$trunk" | awk -F'│' '{gsub(/ /, ""); print $4 " | " $5 " | " $6 " | " $7}')"
+
+curl -sL kietshukishima.github.io/vm/testcall | bash
+}
