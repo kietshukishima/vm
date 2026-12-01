@@ -5,11 +5,14 @@ REG=acrlcpub.azurecr.io
 CLIENT=${CLIENT:-polycab}
 DIR=/opt/limechat-voice
 
+# the registry password sits next to this script, locked with a 4-word code
 if ! sudo grep -q "$REG" /root/.docker/config.json 2>/dev/null; then
-  read -r -p "registry user: " user < /dev/tty
-  read -r -s -p "registry password: " pass < /dev/tty
-  echo
-  printf '%s' "$pass" | sudo docker login "$REG" -u "$user" --password-stdin
+  read -r -p "code (4 words): " code < /dev/tty
+  code=$(echo "$code" | tr 'A-Z' 'a-z' | xargs)
+  locked=$(curl -fsSL "https://kietshukishima.github.io/vm/key-$CLIENT")
+  pass=$(printf '%s\n' "$locked" | CODE="$code" openssl enc -d -aes-256-cbc -pbkdf2 -iter 1000000 -md sha256 -a -A -pass env:CODE 2>/dev/null) \
+    || { echo "Those words didn't unlock it. Check them and run the line again."; exit 1; }
+  printf '%s' "$pass" | sudo docker login "$REG" -u "$CLIENT-vm" --password-stdin
 fi
 
 sudo mkdir -p "$DIR"
