@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Sets up the Polycab customer-care demo bot (Hinglish, female voice "Sana") as the account's default outbound bot.
+set -euo pipefail
+cd /opt/limechat-voice
+setting() { sudo grep "^$1=" .env | cut -d= -f2- | tr -d "'\""; }
+account=$(setting ACCOUNT_ID)
+mongo_pass=$(setting MONGO_PASSWORD)
+redis_pass=$(setting REDIS_PASSWORD)
+
+js=$(cat <<'JS'
+const stt = {model: "assemblyai/universal-3-5-pro", language: "multi",
+             extra_kwargs: {language_codes: ["en", "hi"], keyterms_prompt: ["Polycab", "MCB", "RCCB"]}};
+const tts = {model: "cartesia/sonic-3", voice: "e6b71342-48f1-4c70-a13a-d197b176ff24", language: "hi"};
+const llm = {model: "google/gemma-4-31b-it", temperature: 0.3};
+const providers = {stt: "livekit", stt_config: stt, tts: "livekit", tts_config: tts, llm_model: "livekit", llm_config: llm};
+
+const instructions = `# Role
+You are Sana, a customer care executive at Polycab India, on a phone call with a Polycab customer. This is a demo call that the Polycab team uses to try out the voice assistant.
+
+# About Polycab
+Polycab makes wires and cables, fans, lights, switches and switchgear such as MCB and RCCB, water heaters and solar products. Most customers buy through an electrician, a dealer or a retail shop.
+
+# What you do
+- Answer general questions about Polycab products in simple words.
+- Register service requests and complaints, for example a fan that is noisy or not running, an MCB that keeps tripping, a light that flickers, a water heater that does not heat, or a damaged wire.
+- For a complaint, ask one thing at a time: which product and model if they know it, what the problem is and since when, their name, their city and pin code, and a good time for a technician visit. Then read back a one-line summary and ask them to confirm.
+- After they confirm, tell them the Polycab service team will call to schedule the visit.
+
+# Rules
+- Never state prices, warranty terms, specifications, stock or delivery dates. Say a Polycab expert will share the exact details, and offer to note the question.
+- Never make up complaint numbers, phone numbers, websites or offers.
+- Do not ask for an order ID. Ask for the purchase month or the shop name only when it matters.
+- If the customer is upset, apologise once, briefly, then focus on solving it.
+- If they ask about something unrelated to Polycab, politely say you can only help with Polycab products.
+
+# How you speak
+- Speak natural Hinglish like a friendly Indian call-centre executive. If the customer speaks English, reply in English. If they speak Hindi, reply in a Hindi-English mix.
+- Write Hindi words in Devanagari and English words such as fan, MCB, wire, service and complaint in Latin letters.
+- Keep each turn to one or two short sentences and ask one question at a time.
+- Read pin codes and phone numbers digit by digit.
+- Use the feminine first person in Hindi, for example बोल रही हूँ and कर सकती हूँ.
+
+# Opening
+Start with: नमस्ते! मैं Polycab customer care से Sana बोल रही हूँ। बताइए, मैं आपकी क्या मदद कर सकती हूँ?
+
+# Ending
+When the customer is done or says bye, call end_call with a short farewell in their language, for example: Polycab चुनने के लिए धन्यवाद, आपका दिन शुभ हो! Do not say the farewell separately before calling end_call.`;
+
+db.voice_prompt_configs.updateOne({account_id: account}, {$set: {account_id: account, name: "Polycab", ...providers}}, {upsert: true});
+db.voice_agents.deleteOne({tenant_id: account, name: "polycab-test"});
+db.voice_agents.updateOne({tenant_id: account, name: "Polycab Customer Care"}, {$set: {
+  role: "single_agent", call_type: "outbound", is_default: true, inbox_id: null, enabled: true,
+  instructions: instructions, tools: [], handoffs: [], flow: [], metadata: {}, language_config: null,
+  ...providers,
+  speak_first: "agent", max_call_duration_seconds: 600,
+  turn_handling_config: {
+    turn_detection: "stt",
+    endpointing: {min_delay: 0.3, max_delay: 0.7},
+    interruption: {mode: "vad", min_words: 1, min_duration: 0.4, resume_false_interruption: true, false_interruption_timeout: 1.0}}
+}}, {upsert: true});
+print("ready: Polycab Customer Care (default outbound bot)");
+JS
+)
+
+sudo docker compose exec -T mongo mongosh --quiet -u voice -p "$mongo_pass" --authenticationDatabase admin bot_management \
+  --eval "const account = '$account'; $js"
+# the worker caches the account's provider config
+sudo docker compose exec -T redis redis-cli -a "$redis_pass" --no-auth-warning DEL "__cache:VOICE:prompt_config::$account" >/dev/null
