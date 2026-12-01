@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Sets up the Polycab customer-care demo bot (Hinglish, female voice "Sana") as the account's default outbound bot.
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
 set -euo pipefail
 cd /opt/limechat-voice
 setting() { sudo grep "^$1=" .env | cut -d= -f2- | tr -d "'\""; }
@@ -63,6 +65,7 @@ JS
 )
 
 sudo docker compose exec -T mongo mongosh --quiet -u voice -p "$mongo_pass" --authenticationDatabase admin bot_management \
-  --eval "const account = '$account'; $js"
+  --eval "const account = '$account'; $js" </dev/null
 # the worker caches the account's provider config
-sudo docker compose exec -T redis redis-cli -a "$redis_pass" --no-auth-warning DEL "__cache:VOICE:prompt_config::$account" >/dev/null
+sudo docker compose exec -T redis redis-cli -a "$redis_pass" --no-auth-warning DEL "__cache:VOICE:prompt_config::$account" </dev/null >/dev/null
+}

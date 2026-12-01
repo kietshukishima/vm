@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Moves LimeChat Voice to the version below: kit files from the spacy image, then deploy (rolls back if unhealthy).
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
 set -euo pipefail
 REG=acrlcpub.azurecr.io
 SPACY=b10961f9
@@ -10,3 +12,4 @@ sudo ./deploy.sh spacy=$SPACY
 # Caddy reads its file only at start
 sudo docker compose up -d --no-deps --force-recreate caddy
 curl -sL kietshukishima.github.io/vm/status | bash
+}

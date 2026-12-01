@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Test call: sets up the Polycab demo bot, dials your phone, then shows what was said and any errors.
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
 set -euo pipefail
 cd /opt/limechat-voice
 setting() { sudo grep "^$1=" .env | cut -d= -f2- | tr -d "'\""; }
@@ -7,7 +9,7 @@ account=$(setting ACCOUNT_ID)
 mongo_pass=$(setting MONGO_PASSWORD)
 redis_pass=$(setting REDIS_PASSWORD)
 rpc=$(setting INTERNAL_RPC_SEC)
-mongo() { sudo docker compose exec -T mongo mongosh --quiet -u voice -p "$mongo_pass" --authenticationDatabase admin bot_management --eval "const account = '$account'; $1"; }
+mongo() { sudo docker compose exec -T mongo mongosh --quiet -u voice -p "$mongo_pass" --authenticationDatabase admin bot_management --eval "const account = '$account'; $1" </dev/null; }
 
 read -r -p "your phone number (like +919876543210): " phone < /dev/tty
 phone=$(echo "$phone" | tr -d ' -')
@@ -18,7 +20,7 @@ curl -sL kietshukishima.github.io/vm/bot | bash
 
 # lc-voice skips a second call to the same number within 5 minutes
 sudo docker compose exec -T redis redis-cli -a "$redis_pass" --no-auth-warning \
-  DEL "__cache:VOICE:telephony_outbound_dedupe::$account:$phone" >/dev/null
+  DEL "__cache:VOICE:telephony_outbound_dedupe::$account:$phone" </dev/null >/dev/null
 
 echo "== calling $phone: pick up and talk to the bot"
 start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -40,3 +42,4 @@ fi
 echo "== problems in the logs (empty means none)"
 sudo docker compose logs --since "$start" --no-log-prefix voice-worker lc-voice sip 2>&1 \
   | grep -iE '"level": ?"(error|warning)"|\b(ERROR|WARN|WARNING)\b|traceback' | cut -c1-160 | tail -12 || true
+}
