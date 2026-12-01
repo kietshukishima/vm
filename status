@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Read-only health summary of LimeChat Voice: services, health checks, bot registration, memory.
+cd /opt/limechat-voice || { echo "not installed"; exit 1; }
+
+echo "== services"
+sudo docker compose ps -a --format '{{.Service}}: {{.State}}' | sort
+
+echo "== health"
+check() { printf '%-8s %s\n' "$1" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$2")"; }
+check api http://127.0.0.1:8000/health
+check lcvoice http://127.0.0.1:7999/api/v1/health
+check bot http://127.0.0.1:8081/
+domain=$(sudo grep '^DOMAIN=' .env | cut -d= -f2)
+printf '%-8s %s\n' site "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$domain:443:127.0.0.1" "https://$domain/")"
+
+echo "== bot"
+sudo docker compose logs --no-log-prefix voice-worker 2>&1 | grep -o 'registered worker.*' | tail -1 | cut -c1-90
+sudo docker compose logs --no-log-prefix --since 1h voice-worker lc-voice voice-api 2>&1 | grep -ciE "error|traceback" | sed "s/^/log lines mentioning errors, last hour: /"
+
+echo "== memory"
+free -h | awk '/^Mem/ {print "used " $3 " of " $2}'
