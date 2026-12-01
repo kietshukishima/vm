@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Switches the account's Vobiz trunk to SIP over TCP (call requests over UDP get no answer on this network), then places a test call.
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
+set -euo pipefail
+cd /opt/limechat-voice
+setting() { sudo grep "^$1=" .env | cut -d= -f2- | tr -d "'\""; }
+account=$(setting ACCOUNT_ID)
+mongo_pass=$(setting MONGO_PASSWORD)
+key=$(setting LIVEKIT_API_KEY)
+secret=$(setting LIVEKIT_API_SECRET)
+
+trunk=$(sudo docker compose exec -T mongo mongosh --quiet -u voice -p "$mongo_pass" --authenticationDatabase admin bot_management \
+  --eval "print(db.tenant_sip_mappings.findOne({tenant_id: '$account'}).outgoing_sip)" </dev/null)
+lk() { sudo docker run --rm --network host livekit/livekit-cli:v2.19.4 "$@" --url http://127.0.0.1:7880 --api-key "$key" --api-secret "$secret" </dev/null; }
+lk sip outbound update --id "$trunk" --transport tcp >/dev/null
+echo "trunk $trunk: transport $(lk sip outbound list | grep "$trunk" | awk -F'│' '{gsub(/ /, "", $5); print $5}')"
+
+curl -sL kietshukishima.github.io/vm/testcall | bash
+}
