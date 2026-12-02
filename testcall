@@ -39,6 +39,9 @@ if [ -n "$room" ]; then
   mongo "const m = db.voice_call_metrics.findOne({room_name: '$room'}); print(m ? (m.call_recording_url || 'none') + ' | status ' + m.call_status + ' | ' + m.duration_seconds + 's' : 'no call record')"
 fi
 
+echo "== noise filter"
+sudo docker compose logs --since "$start" --no-log-prefix voice-worker 2>&1 | grep -i "krisp voice isolation" | cut -c1-160 | tail -3 || true
+
 echo "== problems in the logs (empty means none)"
 sudo docker compose logs --since "$start" --no-log-prefix voice-worker lc-voice sip 2>&1 \
   | grep -iE '"level": ?"(error|warning)"|\b(ERROR|WARN|WARNING)\b|traceback' | cut -c1-160 | tail -12 || true

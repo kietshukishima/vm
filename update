@@ -1,12 +1,28 @@
 #!/usr/bin/env bash
-# Moves LimeChat Voice to the version below: kit files from the spacy image, then deploy (rolls back if unhealthy).
+# Moves LimeChat Voice to the version below: new settings from LimeChat's settings image, kit files from the spacy
+# image, then deploy (rolls back if unhealthy).
 # run as curl | bash: the braces make bash read the whole script before any command can eat stdin
 {
 set -euo pipefail
 REG=acrlcpub.azurecr.io
-SPACY=b10961f9
+CLIENT=${CLIENT:-polycab}
+SPACY=ffbefe12
 
 cd /opt/limechat-voice
+# adds settings this VM does not have yet; values already on the VM are never changed
+sudo docker pull -q "$REG/onprem/$CLIENT-env:current" >/dev/null
+sudo docker run --rm "$REG/onprem/$CLIENT-env:current" cat /.env | sudo python3 -c '
+import re, sys
+fresh = sys.stdin.read()
+path = "/opt/limechat-voice/.env"
+text = open(path).read()
+have = set(re.findall(r"^([A-Z0-9_]+)=", text, flags=re.M))
+new = [line for line in fresh.splitlines() if re.match(r"^[A-Z0-9_]+=", line) and line.split("=", 1)[0] not in have]
+if new:
+    open(path, "a").write(("" if text.endswith("\n") else "\n") + "\n".join(new) + "\n")
+print("new settings:", ", ".join(line.split("=", 1)[0] for line in new) or "none")
+'
+
 sudo docker run --rm -v "$PWD":/out "$REG/onprem/spacy-voice:$SPACY" sh -c 'cp -r /kit/. /out/ && chmod +x /out/*.sh'
 sudo ./deploy.sh spacy=$SPACY
 # Caddy reads its file only at start
