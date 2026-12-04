@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Sets up the Polycab customer-care demo bot (Hinglish, female voice "Sana") as the account's default outbound bot.
+# Sets up the Polycab customer-care demo bot (Hinglish, female voice "Sana"); it becomes the default outbound bot
+# unless another bot already is.
 # run as curl | bash: the braces make bash read the whole script before any command can eat stdin
 {
 set -euo pipefail
@@ -50,8 +51,10 @@ When the customer is done or says bye, call end_call with a short farewell in th
 
 db.voice_prompt_configs.updateOne({account_id: account}, {$set: {account_id: account, name: "Polycab", ...providers}}, {upsert: true});
 db.voice_agents.deleteOne({tenant_id: account, name: "polycab-test"});
+// one default outbound bot per account: keep one someone already chose in Studio
+const other = db.voice_agents.findOne({tenant_id: account, call_type: "outbound", is_default: true, name: {$ne: "Polycab Customer Care"}});
 db.voice_agents.updateOne({tenant_id: account, name: "Polycab Customer Care"}, {$set: {
-  role: "single_agent", call_type: "outbound", is_default: true, inbox_id: null, enabled: true,
+  role: "single_agent", call_type: "outbound", is_default: !other, inbox_id: null, enabled: true,
   instructions: instructions, tools: [], handoffs: [], flow: [], metadata: {}, language_config: null,
   ...providers,
   speak_first: "agent", max_call_duration_seconds: 600,
@@ -60,7 +63,7 @@ db.voice_agents.updateOne({tenant_id: account, name: "Polycab Customer Care"}, {
     endpointing: {min_delay: 0.3, max_delay: 0.7},
     interruption: {mode: "vad", min_words: 1, min_duration: 0.4, resume_false_interruption: true, false_interruption_timeout: 1.0}}
 }}, {upsert: true});
-print("ready: Polycab Customer Care (default outbound bot)");
+print(other ? "ready: Polycab Customer Care (default outbound bot stays " + other.name + ")" : "ready: Polycab Customer Care (default outbound bot)");
 JS
 )
 
