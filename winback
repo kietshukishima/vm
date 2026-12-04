@@ -6,7 +6,7 @@
 set -euo pipefail
 REG=acrlcpub.azurecr.io
 CLIENT=${CLIENT:-polycab}
-image="$REG/onprem/$CLIENT-winback:current"
+image="$REG/onprem/$CLIENT-config:winback"
 agent="Polycab Electrician Win-Back"
 
 cd /opt/limechat-voice
@@ -19,7 +19,8 @@ mongo() { sudo docker compose exec -T mongo mongosh --quiet -u voice -p "$mongo_
 
 read -r -p "your phone number (like +919876543210): " phone < /dev/tty
 phone=$(echo "$phone" | tr -d ' -')
-[[ $phone =~ ^\+[0-9]{10,15}$ ]] || { echo "Type it with + and the country code, like +919876543210"; exit 1; }
+# Vobiz only dials Indian numbers
+[[ $phone =~ ^\+91[0-9]{10}$ ]] || { echo "Type an Indian number: +91 and 10 digits, like +919876543210"; exit 1; }
 
 echo "== bot"
 # the account's speech, LLM and voice settings come from the demo bot script
