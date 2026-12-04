@@ -6,7 +6,9 @@
 set -euo pipefail
 REG=acrlcpub.azurecr.io
 CLIENT=${CLIENT:-polycab}
-SPACY=5bd9ca5a
+SPACY=50b6e461
+LCVOICE=c1d3054b
+STUDIO=a5513953
 
 cd /opt/limechat-voice
 # adds settings this VM does not have yet; values already on the VM are never changed
@@ -24,7 +26,11 @@ print("new settings:", ", ".join(line.split("=", 1)[0] for line in new) or "none
 '
 
 sudo docker run --rm -v "$PWD":/out "$REG/onprem/spacy-voice:$SPACY" sh -c 'cp -r /kit/. /out/ && chmod +x /out/*.sh'
-sudo ./deploy.sh spacy=$SPACY
+sudo ./deploy.sh spacy=$SPACY lcvoice=$LCVOICE studio=$STUDIO
+# starting limits for bulk calls on this VM; a value already set (for example from Studio) is kept
+redis_pass=$(sudo grep "^REDIS_PASSWORD=" .env | cut -d= -f2- | tr -d "'\"")
+sudo docker compose exec -T redis redis-cli -a "$redis_pass" --no-auth-warning SET voice:cvf:rate:flow-builder:limit 5 NX </dev/null >/dev/null
+sudo docker compose exec -T redis redis-cli -a "$redis_pass" --no-auth-warning SET telephony:config:max_concurrent 4 NX </dev/null >/dev/null
 # Caddy reads its file only at start
 sudo docker compose up -d --no-deps --force-recreate caddy
 curl -sL kietshukishima.github.io/vm/status | bash
