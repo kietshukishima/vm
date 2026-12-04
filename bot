@@ -55,7 +55,7 @@ db.voice_agents.deleteOne({tenant_id: account, name: "polycab-test"});
 const other = db.voice_agents.findOne({tenant_id: account, call_type: "outbound", is_default: true, name: {$ne: "Polycab Customer Care"}});
 db.voice_agents.updateOne({tenant_id: account, name: "Polycab Customer Care"}, {$set: {
   role: "single_agent", call_type: "outbound", is_default: !other, inbox_id: null, enabled: true,
-  instructions: instructions, tools: [], handoffs: [], flow: [], metadata: {}, language_config: null,
+  instructions: instructions, tools: [], handoffs: [], flow: [], metadata: {acknowledgements: {"hi": {"acknowledge": ["अच्छा", "जी", "ठीक है"], "hold": ["एक second जी", "बस एक moment"], "thinking": ["हम्म", "अच्छा, देखिए"], "filler": ["जी, ज़रूर", "जी बिल्कुल"]}, "en": {"acknowledge": ["Okay", "Right", "I see"], "hold": ["One moment", "Just a second"], "thinking": ["Hmm", "Let me see"], "filler": ["Sure", "Of course"]}}}, language_config: null,
   ...providers,
   speak_first: "agent", max_call_duration_seconds: 600,
   turn_handling_config: {

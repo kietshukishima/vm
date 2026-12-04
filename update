@@ -6,7 +6,7 @@
 set -euo pipefail
 REG=acrlcpub.azurecr.io
 CLIENT=${CLIENT:-polycab}
-SPACY=0ba7a9aa
+SPACY=5bd9ca5a
 
 cd /opt/limechat-voice
 # adds settings this VM does not have yet; values already on the VM are never changed
