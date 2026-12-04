@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Electrician win-back bot (Hindi + English): loads it from LimeChat's private image, dials your phone as a made-up
+# electrician, then shows what was said and the saved call outcome.
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
+set -euo pipefail
+REG=acrlcpub.azurecr.io
+CLIENT=${CLIENT:-polycab}
+image="$REG/onprem/$CLIENT-winback:current"
+agent="Polycab Electrician Win-Back"
+
+cd /opt/limechat-voice
+setting() { sudo grep "^$1=" .env | cut -d= -f2- | tr -d "'\""; }
+account=$(setting ACCOUNT_ID)
+mongo_pass=$(setting MONGO_PASSWORD)
+redis_pass=$(setting REDIS_PASSWORD)
+rpc=$(setting INTERNAL_RPC_SEC)
+mongo() { sudo docker compose exec -T mongo mongosh --quiet -u voice -p "$mongo_pass" --authenticationDatabase admin bot_management --eval "const account = '$account'; $1" </dev/null; }
+
+read -r -p "your phone number (like +919876543210): " phone < /dev/tty
+phone=$(echo "$phone" | tr -d ' -')
+[[ $phone =~ ^\+[0-9]{10,15}$ ]] || { echo "Type it with + and the country code, like +919876543210"; exit 1; }
+
+echo "== bot"
+# the account's speech, LLM and voice settings come from the demo bot script
+curl -sL kietshukishima.github.io/vm/bot | bash >/dev/null
+sudo docker pull -q "$image" >/dev/null
+mongo "$(sudo docker run --rm "$image" cat /bot.js)"
+row=$(sudo docker run --rm "$image" cat /row.json)
+
+# lc-voice skips a second call to the same number within 5 minutes
+sudo docker compose exec -T redis redis-cli -a "$redis_pass" --no-auth-warning \
+  DEL "__cache:VOICE:telephony_outbound_dedupe::$account:$phone" </dev/null >/dev/null
+
+echo "== calling $phone as this electrician: $row"
+start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+reply=$(curl -s -m 120 -X POST "http://127.0.0.1:7999/api/v1/start-telephony-outbound-call?rpc_secret=$rpc" \
+  -H 'Content-Type: application/json' \
+  -d "{\"tenant_id\": \"$account\", \"phone\": \"$phone\", \"voice_agent\": \"$agent\", \"metadata\": {\"injected_event_payload\": $row}}" || true)
+echo "$reply" | cut -c1-220
+room=$(echo "$reply" | grep -o '"room_name": *"[^"]*"' | cut -d'"' -f4 || true)
+
+if [ -n "$room" ]; then
+  read -r -p "Press Enter here after you hang up... " _ < /dev/tty
+  sleep 15
+  echo "== what was said"
+  mongo "const t = db.voice_transcriptions.findOne({room_name: '$room'}); print(t ? t.full_transcription : 'no transcript saved')" | cut -c1-300
+  echo "== call outcome (only call_duration and sip_call_answered means the outcome step did not run)"
+  mongo "const t = db.voice_transcriptions.findOne({room_name: '$room'}); print(t && t.disposition ? JSON.stringify(t.disposition, null, 1) : 'none')"
+  sudo docker compose logs --since "$start" --no-log-prefix voice-worker 2>&1 \
+    | grep -E "classify_disposition\] (SKIP|DONE)|Failed to classify" | cut -c1-200 | tail -3 || true
+fi
+
+echo "== problems in the logs (empty means none)"
+sudo docker compose logs --since "$start" --no-log-prefix voice-worker lc-voice sip 2>&1 \
+  | grep -iE '"level": ?"(error|warning)"|\b(ERROR|WARN|WARNING)\b|traceback' | cut -c1-160 | tail -12 || true
+}
