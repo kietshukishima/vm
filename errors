@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Read-only: error lines from the bot, lc-voice and the API, grouped and counted, newest window first.
+# Long numbers and ids are masked so similar lines group together. SINCE=6h for a longer window.
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
+cd /opt/limechat-voice || { echo "not installed"; exit 1; }
+since=${SINCE:-1h}
+echo "== errors, last $since (count, service, message)"
+sudo docker compose logs --since "$since" voice-worker lc-voice voice-api </dev/null 2>&1 | grep -iE "error|traceback|exception" | python3 -c '
+import collections, json, re, sys
+counts = collections.Counter()
+for line in sys.stdin:
+    svc, _, rest = line.partition("|")
+    rest = rest.strip()
+    try:
+        d = json.loads(rest)
+        msg = " ".join(str(d.get(k, "")) for k in ("level", "name", "message"))
+    except ValueError:
+        msg = rest
+    msg = re.sub(r"[0-9a-f]{8,}|[0-9]{4,}", "#", msg, flags=re.I)
+    counts[(svc.strip().rsplit("-", 1)[0], msg[:150])] += 1
+for (svc, msg), n in counts.most_common(12):
+    print(f"{n:>3}x {svc:<12} {msg}")
+print("total:", sum(counts.values()))
+'
+}

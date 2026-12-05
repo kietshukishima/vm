@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Read-only: whether the knowledge-base settings reached the bot, and one test search from inside it.
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
+cd /opt/limechat-voice || { echo "not installed"; exit 1; }
+for k in VOICE_KB_URL VOICE_KB_KEY; do
+  v=$(sudo grep -m1 "^$k=" .env | cut -d= -f2-)
+  echo "$k in .env: ${#v} chars"
+done
+sudo docker compose exec -T voice-worker python -c '
+import os, time, httpx
+u, k = os.environ.get("VOICE_KB_URL", ""), os.environ.get("VOICE_KB_KEY", "")
+print("bot sees: url", len(u), "chars, key", len(k), "chars")
+if u:
+    t = time.monotonic()
+    r = httpx.post(u, headers={"x-kb-key": k}, json={"query": "Polycab house wires"}, timeout=15)
+    took = round(time.monotonic() - t, 1)
+    answer = len(r.json().get("context", "")) if r.status_code == 200 else 0
+    print("test search:", r.status_code, "in", took, "s,", answer, "chars of answer")
+' </dev/null
+}
