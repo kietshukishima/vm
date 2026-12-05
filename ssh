@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Lets LimeChat's support key log in over SSH as the user who runs this. Starts the SSH server if needed;
+# passwords and the firewall are left as they are. To remove access, delete the limechat-polycab-vm line
+# from ~/.ssh/authorized_keys.
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
+set -euo pipefail
+key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBWnsC8U7pdJLPwGNVjgpGzE3Bm5/u9gmPHx+voRxzG limechat-polycab-vm'
+
+if ! command -v sshd >/dev/null; then
+  sudo apt-get install -y -q openssh-server </dev/null >/dev/null
+fi
+sudo systemctl enable --now ssh </dev/null 2>/dev/null || sudo systemctl enable --now sshd </dev/null
+
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
+grep -qxF "$key" ~/.ssh/authorized_keys || echo "$key" >> ~/.ssh/authorized_keys
+
+echo "user:     $(whoami)"
+echo "ip:       $(hostname -I)"
+if sudo ss -ltn | grep -qE ':22\b'; then echo "ssh:      listening on 22"; else echo "ssh:      NOT listening on 22"; fi
+echo "firewall: $(sudo ufw status 2>/dev/null | head -1 || echo none)"
+}
