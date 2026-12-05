@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Read-only: the latest call (AGENT=part-of-name picks an agent), that agent's settings, and the bot's warnings and
+# errors during the call. Prompt text is not shown, only its size and variables; long numbers are masked.
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
+set -uo pipefail
+cd /opt/limechat-voice || { echo "not installed"; exit 1; }
+setting() { sudo grep "^$1=" .env | cut -d= -f2- | tr -d "'\""; }
+account=$(setting ACCOUNT_ID)
+mongo_pass=$(setting MONGO_PASSWORD)
+want=$(printf %s "${AGENT:-}" | tr -cd 'A-Za-z0-9 _-')
+
+js=$(cat <<'JS'
+const q = {tenant_id: account};
+if (want) q.agent_name = {$regex: want, $options: 'i'};
+const c = db.voice_call_metrics.find(q).sort({created_at: -1}).limit(1).toArray()[0];
+if (!c) { print('no call found' + (want ? ' for an agent matching ' + want : '')); quit(); }
+const iso = d => d ? d.toISOString() : '';
+const secs = (a, b) => a && b ? ((b - a) / 1000).toFixed(1) + 's' : '-';
+print('== last call');
+print('agent:    ' + c.agent_name + ' (' + c.call_type + ', ' + c.call_channel + ')');
+print('status:   ' + c.call_status + (c.failure_reason ? ' / ' + c.failure_reason : '') + ', ended by ' + (c.call_ended_by || '-'));
+print('timing:   ' + iso(c.call_initiated_at) + ', answered after ' + secs(c.call_initiated_at, c.call_connected_at) + ', lasted ' + (c.duration_seconds ?? '-') + 's, caller spoke: ' + c.user_spoke);
+print('WINDOW ' + iso(c.call_initiated_at) + ' ' + iso(c.call_ended_at || new Date()));
+const a = db.voice_agents.findOne({tenant_id: account, name: c.agent_name});
+if (!a) { print('agent settings not found'); } else {
+  const ins = a.instructions || '';
+  const vars = [...new Set(ins.match(/\{[^{}]{1,40}\}/g) || [])];
+  print('== agent');
+  print('setup:    role ' + a.role + ', ' + a.call_type + ', enabled ' + a.enabled + ', speaks first: ' + a.speak_first);
+  print('speech:   stt ' + a.stt + ' ' + (a.stt_language || '') + ' | tts ' + a.tts + ' voice ' + (a.voice_id || JSON.stringify(a.tts_config || {})).slice(0, 60));
+  print('language: ' + JSON.stringify(a.language_config || null).slice(0, 140));
+  print('prompt:   ' + ins.length + ' chars; variables: ' + (vars.join(' ') || 'none').slice(0, 140));
+  print('tools:    ' + ((a.tools || []).join(', ') || 'none').slice(0, 160));
+  print('flow:     ' + ((a.flow || []).map(f => f.task_id).join(' > ') || 'none').slice(0, 160));
+  print('metadata: ' + (Object.keys(a.metadata || {}).join(', ') || 'none'));
+}
+const pc = db.voice_prompt_configs.findOne({account_id: account});
+print('llm:      ' + JSON.stringify(pc && pc.llm_config || null).slice(0, 140));
+const t = db.voice_transcriptions.findOne({room_name: c.room_name});
+print('== what was said');
+print(t && t.full_transcription ? t.full_transcription.slice(0, 300) : 'nothing saved');
+JS
+)
+out=$(sudo docker compose exec -T mongo mongosh --quiet -u voice -p "$mongo_pass" --authenticationDatabase admin bot_management \
+  --eval "const account = '$account'; const want = '$want'; $js" </dev/null)
+echo "$out" | grep -v '^WINDOW '
+read -r _ start end <<<"$(echo "$out" | grep '^WINDOW ')"
+[ -n "${start:-}" ] || exit 0
+until=$(date -u -d "${end:-$start} + 30 seconds" +%Y-%m-%dT%H:%M:%SZ)
+
+echo "== bot log during the call (warnings, errors, hang-up lines)"
+sudo docker compose logs --no-log-prefix --since "$start" --until "$until" voice-worker </dev/null 2>&1 | python3 -c '
+import collections, json, re, sys
+counts = collections.OrderedDict()
+for line in sys.stdin:
+    line = line.strip()
+    try:
+        d = json.loads(line)
+    except ValueError:
+        continue
+    lvl = str(d.get("level", ""))
+    text = str(d.get("message", "")) + "\n" + str(d.get("exc_info") or "")
+    parts = [p.strip() for p in text.splitlines() if p.strip()]
+    msg = str(d.get("name", "")) + ": " + (parts[0] if parts else "")
+    if len(parts) > 1 and parts[-1] != parts[0]:
+        msg += " | " + parts[-1]
+    if lvl not in ("WARNING", "ERROR", "CRITICAL") and not re.search(r"exception|error|disconnect|shutdown|closing|end_call|hang", msg, re.I):
+        continue
+    if re.search(r"event loop blocked|is deprecated|failed to prewarm", msg):
+        continue
+    msg = re.sub(r"\+?[0-9]{6,}", "#", msg)[:170]
+    key = (lvl[:4], msg)
+    counts[key] = counts.get(key, 0) + 1
+rank = {"CRIT": 0, "ERRO": 1, "WARN": 2}
+for (lvl, msg), n in sorted(counts.items(), key=lambda kv: rank.get(kv[0][0], 3))[:15]:
+    print(f"{n:>2}x {lvl:<4} {msg}")
+print(f"({len(counts)} distinct lines)")
+'
+echo "== phone line during the call"
+sudo docker compose logs --no-log-prefix --since "$start" --until "$until" sip </dev/null 2>&1 \
+  | grep -iE "bye|hangup|disconnect|error|fail|status" | sed -E 's/\+?[0-9]{6,}/#/g' | cut -c1-170 | tail -6
+}
