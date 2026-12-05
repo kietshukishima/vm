@@ -4,7 +4,7 @@
 # from ~/.ssh/authorized_keys.
 # run as curl | bash: the braces make bash read the whole script before any command can eat stdin
 {
-set -euo pipefail
+set -eo pipefail
 key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBWnsC8U7pdJLPwGNVjgpGzE3Bm5/u9gmPHx+voRxzG limechat-polycab-vm'
 
 if ! command -v sshd >/dev/null && [ ! -x /usr/sbin/sshd ]; then
@@ -20,4 +20,11 @@ echo "user:     $(whoami)"
 echo "ip:       $(hostname -I)"
 if sudo ss -ltn | grep -qE ':22\b'; then echo "ssh:      listening on 22"; else echo "ssh:      NOT listening on 22"; fi
 echo "firewall: $(sudo ufw status 2>/dev/null | head -1 || echo none)"
+
+set +e
+echo "== ssh details"
+echo "units:    ssh=$(systemctl is-active ssh 2>/dev/null) socket=$(systemctl is-active ssh.socket 2>/dev/null) enabled=$(systemctl is-enabled ssh 2>/dev/null)"
+echo "listen:   $(sudo ss -ltnpH 2>/dev/null | grep -E 'sshd|"systemd"' | awk '{print $4}' | tr '\n' ' ')"
+sudo /usr/sbin/sshd -T 2>/dev/null | grep -E '^(port|listenaddress|pubkeyauthentication|allowusers|allowgroups|authorizedkeysfile) ' | sed 's/^/config:   /'
+sudo journalctl -u ssh -u ssh.socket -n 4 --no-pager -o cat 2>/dev/null | cut -c1-110 | sed 's/^/log:      /'
 }
