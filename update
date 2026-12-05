@@ -8,7 +8,7 @@ REG=acrlcpub.azurecr.io
 CLIENT=${CLIENT:-polycab}
 SPACY=50b6e461
 LCVOICE=c1d3054b
-STUDIO=a5513953
+STUDIO=cfbc2efb
 
 cd /opt/limechat-voice
 # adds settings this VM does not have yet and fills ones that are empty here; values already on the VM are never changed
