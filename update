@@ -11,7 +11,7 @@ LCVOICE=c1d3054b
 STUDIO=a5513953
 
 cd /opt/limechat-voice
-# adds settings this VM does not have yet; values already on the VM are never changed
+# adds settings this VM does not have yet and fills ones that are empty here; values already on the VM are never changed
 sudo docker pull -q "$REG/onprem/$CLIENT-env:current" >/dev/null
 sudo docker run --rm "$REG/onprem/$CLIENT-env:current" cat /.env | sudo python3 -c '
 import re, sys
@@ -19,10 +19,18 @@ fresh = sys.stdin.read()
 path = "/opt/limechat-voice/.env"
 text = open(path).read()
 have = set(re.findall(r"^([A-Z0-9_]+)=", text, flags=re.M))
-new = [line for line in fresh.splitlines() if re.match(r"^[A-Z0-9_]+=", line) and line.split("=", 1)[0] not in have]
+empty = set(re.findall(r"^([A-Z0-9_]+)=$", text, flags=re.M))
+pairs = [line.split("=", 1) for line in fresh.splitlines() if re.match(r"^[A-Z0-9_]+=", line)]
+filled = [k for k, v in pairs if k in empty and v]
+for k, v in pairs:
+    if k in filled:
+        text = re.sub(rf"^{k}=$", lambda _: f"{k}={v}", text, count=1, flags=re.M)
+new = [f"{k}={v}" for k, v in pairs if k not in have]
 if new:
-    open(path, "a").write(("" if text.endswith("\n") else "\n") + "\n".join(new) + "\n")
+    text += ("" if text.endswith("\n") else "\n") + "\n".join(new) + "\n"
+open(path, "w").write(text)
 print("new settings:", ", ".join(line.split("=", 1)[0] for line in new) or "none")
+print("filled settings:", ", ".join(filled) or "none")
 '
 
 sudo docker run --rm -v "$PWD":/out "$REG/onprem/spacy-voice:$SPACY" sh -c 'cp -r /kit/. /out/ && chmod +x /out/*.sh'
