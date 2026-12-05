@@ -7,7 +7,7 @@
 set -euo pipefail
 key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBWnsC8U7pdJLPwGNVjgpGzE3Bm5/u9gmPHx+voRxzG limechat-polycab-vm'
 
-if ! command -v sshd >/dev/null; then
+if ! command -v sshd >/dev/null && [ ! -x /usr/sbin/sshd ]; then
   sudo apt-get install -y -q openssh-server </dev/null >/dev/null
 fi
 sudo systemctl enable --now ssh </dev/null 2>/dev/null || sudo systemctl enable --now sshd </dev/null
