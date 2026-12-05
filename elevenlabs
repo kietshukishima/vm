@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Makes ElevenLabs this VM's speech default: Scribe v3 Live to hear, Flash v2.5 to speak. Lists ElevenLabs first in
+# Studio, sets the account's speech settings and moves every agent over. An agent already on an ElevenLabs voice keeps
+# it; the others get Kanika (Hindi). What it changes is saved first, and UNDO=1 puts the last change back.
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
+set -euo pipefail
+cd /opt/limechat-voice
+setting() { sudo grep "^$1=" .env | cut -d= -f2- | tr -d "'\""; }
+account=$(setting ACCOUNT_ID)
+mongo_pass=$(setting MONGO_PASSWORD)
+redis_pass=$(setting REDIS_PASSWORD)
+undo=false
+[ "${UNDO:-}" = 1 ] && undo=true
+if ! $undo; then
+  [ -n "$(setting ELEVENLABS_API_KEY || true)" ] || { echo "this VM has no ELEVENLABS_API_KEY in .env"; exit 1; }
+  curl -sL kietshukishima.github.io/vm/catalog | bash
+fi
+
+js=$(cat <<'JS'
+const KANIKA = "gHu9GtaHOXcSqFTK06ux", STT = "scribe_v3_live", TTS = "eleven_flash_v2_5";
+const AGENT_KEYS = ["stt", "stt_config", "tts", "tts_config", "voice_id"], CONFIG_KEYS = ["stt", "stt_config", "tts", "tts_config"];
+const pick = (d, keys) => Object.fromEntries(keys.filter(k => d[k] !== undefined).map(k => [k, d[k]]));
+const restore = (coll, filter, saved, keys) => {
+  const unset = Object.fromEntries(keys.filter(k => !(k in saved)).map(k => [k, ""]));
+  coll.updateOne(filter, Object.keys(unset).length ? {$set: saved, $unset: unset} : {$set: saved});
+};
+// recognition hints carry over: AssemblyAI keeps them in extra_kwargs.keyterms_prompt, Scribe reads keyterms
+const terms = c => { const x = (c || {}).extra_kwargs || {}; const t = (c || {}).keyterms || x.keyterms_prompt || x.keyterms || []; return t.length ? {keyterms: t} : {}; };
+const same = (a, b, keys) => keys.every(k => JSON.stringify(a[k] ?? null) === JSON.stringify(b[k] ?? null));
+
+if (undo) {
+  const last = db.voice_speech_backups.find({account}).sort({at: -1}).limit(1).toArray()[0];
+  if (!last) { print("nothing to undo"); quit(); }
+  for (const a of last.agents) restore(db.voice_agents, {tenant_id: account, name: a.name}, a.speech, AGENT_KEYS);
+  if (last.prompt_config) restore(db.voice_prompt_configs, {account_id: account}, last.prompt_config, CONFIG_KEYS);
+  db.voice_speech_backups.deleteOne({_id: last._id});
+  print("put back " + last.agents.length + " agents" + (last.prompt_config ? " and the account settings" : "") + " from " + last.at.toISOString());
+  quit();
+}
+
+const saved = [], lines = [];
+for (const a of db.voice_agents.find({tenant_id: account}).toArray()) {
+  const onEleven = a.tts === "elevenlabs";
+  const voice = onEleven ? (a.voice_id || (a.tts_config || {}).voice_id || KANIKA) : KANIKA;
+  const next = {
+    stt: "elevenlabs",
+    stt_config: a.stt === "elevenlabs" ? {...(a.stt_config || {}), model: STT} : {model: STT, ...terms(a.stt_config)},
+    tts: "elevenlabs",
+    tts_config: onEleven ? {...(a.tts_config || {}), model: TTS, voice_id: voice} : {model: TTS, voice_id: voice},
+    voice_id: voice,
+  };
+  if (same(a, next, AGENT_KEYS)) { lines.push("  " + a.name + ": already ElevenLabs"); continue; }
+  saved.push({name: a.name, speech: pick(a, AGENT_KEYS)});
+  db.voice_agents.updateOne({_id: a._id}, {$set: next});
+  lines.push("  " + a.name + ": " + a.stt + " + " + a.tts + " -> ElevenLabs" + (onEleven ? "" : ", voice Kanika (Hindi)"));
+}
+const pc = db.voice_prompt_configs.findOne({account_id: account});
+const pcNext = {stt: "elevenlabs", stt_config: {model: STT, ...terms(pc && pc.stt_config)}, tts: "elevenlabs", tts_config: {model: TTS, voice_id: KANIKA}};
+let pcSaved = null;
+if (pc && !same(pc, pcNext, CONFIG_KEYS)) {
+  pcSaved = pick(pc, CONFIG_KEYS);
+  db.voice_prompt_configs.updateOne({_id: pc._id}, {$set: pcNext});
+}
+if (saved.length || pcSaved) db.voice_speech_backups.insertOne({account, at: new Date(), agents: saved, prompt_config: pcSaved});
+print("== agents (Scribe v3 Live + Flash v2.5)");
+print(lines.join("\n") || "  none yet");
+print("account settings: " + (pcSaved ? "moved to ElevenLabs" : pc ? "already ElevenLabs" : "none yet"));
+if (saved.length || pcSaved) print("to put this back: curl -sL kietshukishima.github.io/vm/elevenlabs | UNDO=1 bash");
+JS
+)
+
+sudo docker compose exec -T mongo mongosh --quiet -u voice -p "$mongo_pass" --authenticationDatabase admin bot_management \
+  --eval "const account = '$account'; const undo = $undo; $js" </dev/null
+# calls read the account settings through a 5-minute cache
+sudo docker compose exec -T redis redis-cli -a "$redis_pass" --no-auth-warning DEL "__cache:VOICE:prompt_config::$account" </dev/null >/dev/null
+if $undo; then echo "done: new calls use the previous settings; reload the Studio page"; else echo "done: new calls use ElevenLabs; reload the Studio page"; fi
+}
