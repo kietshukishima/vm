@@ -6,7 +6,7 @@
 set -euo pipefail
 REG=acrlcpub.azurecr.io
 CLIENT=${CLIENT:-polycab}
-SPACY=cf23651e
+SPACY=e497f7e3
 LCVOICE=c1d3054b
 STUDIO=cfbc2efb
 
@@ -46,4 +46,5 @@ sudo docker compose up -d --no-deps --force-recreate caddy
 curl -sL kietshukishima.github.io/vm/status | bash
 lan=$(hostname -I | cut -d' ' -f1)
 echo "== monitoring (user ops, password from LimeChat): https://$lan/ops/logs/  https://$lan/ops/grafana/  https://$lan/ops/prometheus/"
+echo "== bot builder for Copilot/Claude: https://$lan/mcp (per-user key from LimeChat)"
 }
