@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Call tracing to Langfuse Cloud: MODE=on or MODE=off, or no MODE to just show it. Traces carry each call's prompts
+# and transcript to Langfuse, so turn it on only for test calls Polycab has agreed to.
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
+set -euo pipefail
+cd /opt/limechat-voice || { echo "not installed"; exit 1; }
+redis_pass=$(sudo grep "^REDIS_PASSWORD=" .env | cut -d= -f2- | tr -d "'\"")
+cli() { sudo docker compose exec -T redis redis-cli -a "$redis_pass" --no-auth-warning "$@" </dev/null; }
+case "${MODE:-}" in
+  on)
+    sudo grep -q "^VOICE_LANGFUSE_SECRET_KEY=." .env || { echo "no Langfuse keys on this VM yet: run vm/update after LimeChat adds them"; exit 1; }
+    cli SET voice:call_tracing:enabled true >/dev/null ;;
+  off) cli DEL voice:call_tracing:enabled >/dev/null ;;
+esac
+[ "$(cli GET voice:call_tracing:enabled)" = "true" ] && echo "call tracing: on (new calls only)" || echo "call tracing: off"
+}

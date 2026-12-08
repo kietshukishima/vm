@@ -6,7 +6,7 @@
 set -euo pipefail
 REG=acrlcpub.azurecr.io
 CLIENT=${CLIENT:-polycab}
-SPACY=b5e87769
+SPACY=5bd9aeb1
 LCVOICE=c1d3054b
 STUDIO=cfbc2efb
 
@@ -33,6 +33,8 @@ print("new settings:", ", ".join(line.split("=", 1)[0] for line in new) or "none
 print("filled settings:", ", ".join(filled) or "none")
 '
 
+# the /ops/ login must be in place before Caddy restarts with the new file, or the whole site stops
+sudo grep -q "^OPS_PASSWORD_HASH=." .env || { echo "the ops login is missing from the settings image: ask LimeChat"; exit 1; }
 sudo docker run --rm -v "$PWD":/out "$REG/onprem/spacy-voice:$SPACY" sh -c 'cp -r /kit/. /out/ && chmod +x /out/*.sh'
 sudo ./deploy.sh spacy=$SPACY lcvoice=$LCVOICE studio=$STUDIO
 # starting limits for bulk calls on this VM; a value already set (for example from Studio) is kept
@@ -42,4 +44,6 @@ sudo docker compose exec -T redis redis-cli -a "$redis_pass" --no-auth-warning S
 # Caddy reads its file only at start
 sudo docker compose up -d --no-deps --force-recreate caddy
 curl -sL kietshukishima.github.io/vm/status | bash
+lan=$(hostname -I | cut -d' ' -f1)
+echo "== monitoring (user ops, password from LimeChat): https://$lan/ops/logs/  https://$lan/ops/grafana/  https://$lan/ops/prometheus/"
 }

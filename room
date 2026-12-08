@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Read-only: what the bot, LiveKit and the phone line logged for one call. ROOM=<room name> (e.g. demo_phone_xxxx),
+# SINCE=how far back to read (default 6h). Phone numbers are masked.
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
+set -uo pipefail
+cd /opt/limechat-voice || { echo "not installed"; exit 1; }
+room=$(printf %s "${ROOM:-}" | tr -cd 'A-Za-z0-9_-')
+since=$(printf %s "${SINCE:-6h}" | tr -cd 'A-Za-z0-9')
+[ -n "$room" ] || { echo "usage: curl -sL kietshukishima.github.io/vm/room | ROOM=<room name> bash"; exit 1; }
+mask() { sed -E 's/\+?[0-9]{8,}/#/g' | cut -c1-220; }
+logs() { sudo docker compose logs --no-log-prefix --timestamps --since "$since" "$1" </dev/null 2>&1; }
+
+echo "== host: load $(cut -d' ' -f1-3 /proc/loadavg), $(nproc) cpus, $(free -h | awk '/Mem:/ {print $3 " of " $2 " memory used"}')"
+
+echo "== bot: problems and audio events for $room"
+logs voice-worker | grep -F "$room" \
+  | grep -iE "warn|error|exception|interrupt|blocked|timeout|stall|playout|audio|track|disconnect|hang|end_call|shutdown|krisp|noise|tts|speech" \
+  | mask | tail -40
+
+echo "== bot: event loop blocked (all calls; a stall here freezes the bot's audio)"
+logs voice-worker | grep -i "event loop blocked" | mask | tail -10
+
+echo "== livekit server: $room"
+logs livekit | grep -F "$room" \
+  | grep -iE "warn|error|disconnect|unpublish|mute|quality|nack|loss|timeout|closed|leave|stuck|congest" \
+  | mask | tail -25
+
+echo "== phone line (sip): $room"
+logs sip | grep -F "$room" | mask | tail -30
+
+echo "== phone line (sip): media and errors in the same hours"
+logs sip | grep -iE "rtp|media|timeout|error|fail|bye" | mask | tail -15
+}
