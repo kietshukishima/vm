@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Installs the certificate Polycab IT issued for the bot-builder hostname, so Microsoft Copilot can reach https://<hostname>/mcp.
+# Put their files in /opt/limechat-voice/certs first (a .pfx/.p12, or the certificate and its private key), or paste them when asked.
+# usage: curl -sL kietshukishima.github.io/vm/mcp-cert | bash -s voicebot.polycab.com
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
+set -euo pipefail
+host=${1:-}
+[ -n "$host" ] || read -r -p "Hostname on the certificate (like voicebot.polycab.com): " host < /dev/tty
+host=$(echo "$host" | tr -d ' ' | tr 'A-Z' 'a-z')
+[[ $host =~ ^[a-z0-9.-]+\.[a-z]{2,}$ ]] || { echo "That doesn't look like a hostname: $host"; exit 1; }
+ROOT=${ROOT:-/opt/limechat-voice}
+CA_BUNDLE=${CA_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}
+cd "$ROOT"
+sudo docker compose exec -T caddy test -d /certs </dev/null || { echo "Run the update first (vm/update), then this again"; exit 1; }
+sudo mkdir -p certs
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+
+pfx=$(sudo find certs -maxdepth 1 \( -iname '*.pfx' -o -iname '*.p12' \) | head -1)
+if [ -n "$pfx" ]; then
+  read -r -s -p "Password for $(basename "$pfx") (not shown): " PFXPASS < /dev/tty; echo
+  export PFXPASS
+  sudo cat "$pfx" > "$work/in.pfx"
+  for legacy in "" "-legacy"; do
+    if openssl pkcs12 $legacy -in "$work/in.pfx" -passin env:PFXPASS -nokeys -out "$work/certs.pem" 2>/dev/null \
+      && openssl pkcs12 $legacy -in "$work/in.pfx" -passin env:PFXPASS -nocerts -nodes -out "$work/key.pem" 2>/dev/null; then
+      break
+    fi
+  done
+  [ -s "$work/key.pem" ] || { echo "Could not open the .pfx: wrong password?"; exit 1; }
+else
+  for f in $(sudo find certs -maxdepth 1 -type f ! -name '*.caddy' ! -name 'mcp.crt' ! -name 'mcp.key'); do
+    sudo cat "$f" > "$work/one"
+    if grep -q "PRIVATE KEY" "$work/one"; then
+      cp "$work/one" "$work/key.pem"
+    elif grep -q "BEGIN CERTIFICATE" "$work/one"; then
+      cat "$work/one" >> "$work/certs.pem"; echo >> "$work/certs.pem"
+    elif openssl x509 -inform der -in "$work/one" -out "$work/der.pem" 2>/dev/null; then
+      cat "$work/der.pem" >> "$work/certs.pem"
+    fi
+  done
+  if [ ! -s "$work/certs.pem" ] || [ ! -s "$work/key.pem" ]; then
+    echo "No certificate and key found in $ROOT/certs. Paste them instead."
+    echo "Paste the certificate text (every -----BEGIN CERTIFICATE----- block they sent), then press Enter and Ctrl-D:"
+    cat < /dev/tty > "$work/certs.pem"
+    echo "Paste the private key text (-----BEGIN ... PRIVATE KEY-----), then press Enter and Ctrl-D:"
+    cat < /dev/tty > "$work/key.pem"
+  fi
+fi
+grep -q "BEGIN CERTIFICATE" "$work/certs.pem" || { echo "No certificate found"; exit 1; }
+grep -q "PRIVATE KEY" "$work/key.pem" || { echo "No private key found"; exit 1; }
+if grep -q "ENCRYPTED" "$work/key.pem"; then
+  read -r -s -p "The private key has a password; type it (not shown): " KEYPASS < /dev/tty; echo
+  export KEYPASS
+  openssl pkey -in "$work/key.pem" -passin env:KEYPASS -out "$work/key.plain" || { echo "Wrong key password"; exit 1; }
+  mv "$work/key.plain" "$work/key.pem"
+fi
+
+# one certificate per file; the leaf is the one issued for the hostname, the rest are its chain
+awk -v dir="$work" '/BEGIN CERTIFICATE/{n++; inside=1} inside{print >> (dir "/part-" n ".pem")} /END CERTIFICATE/{inside=0}' "$work/certs.pem"
+leaf=""
+: > "$work/chain.pem"
+declare -A seen=()
+for c in "$work"/part-*.pem; do
+  fp=$(openssl x509 -noout -fingerprint -sha256 -in "$c" 2>/dev/null) || continue
+  [ -n "${seen[$fp]:-}" ] && continue
+  seen[$fp]=1
+  if [ -z "$leaf" ] && openssl x509 -noout -checkhost "$host" -in "$c" | grep -q "does match"; then
+    leaf=$c
+  else
+    cat "$c" >> "$work/chain.pem"
+  fi
+done
+if [ -z "$leaf" ]; then
+  echo "None of the certificates covers $host. They cover:"
+  for c in "$work"/part-*.pem; do openssl x509 -noout -ext subjectAltName -in "$c" 2>/dev/null | tail -n +2; done
+  exit 1
+fi
+echo "certificate: $(openssl x509 -noout -subject -in "$leaf" | sed 's/^subject=//')"
+echo "issued by:   $(openssl x509 -noout -issuer -in "$leaf" | sed 's/^issuer=//')"
+echo "valid until: $(openssl x509 -noout -enddate -in "$leaf" | cut -d= -f2)"
+openssl x509 -noout -checkend 0 -in "$leaf" >/dev/null || { echo "This certificate has expired"; exit 1; }
+[ "$(openssl x509 -noout -pubkey -in "$leaf" | openssl sha256)" = "$(openssl pkey -pubout -in "$work/key.pem" | openssl sha256)" ] \
+  || { echo "The private key does not belong to this certificate"; exit 1; }
+untrusted=(); [ -s "$work/chain.pem" ] && untrusted=(-untrusted "$work/chain.pem")
+if ! openssl verify -CAfile "$CA_BUNDLE" "${untrusted[@]}" "$leaf" >/dev/null 2>&1; then
+  echo "Microsoft will not trust this certificate as sent: it must come from a public certificate authority"
+  echo "and include its intermediate certificate(s). Ask Polycab IT for the full chain (or the .pfx with the chain)."
+  exit 1
+fi
+echo "trusted:     yes, with $(grep -c 'BEGIN CERTIFICATE' "$work/chain.pem") intermediate certificate(s)"
+
+cat "$leaf" "$work/chain.pem" | sudo tee certs/mcp.crt >/dev/null
+sudo install -m 600 "$work/key.pem" certs/mcp.key
+sudo find certs -maxdepth 1 -type f ! -name '*.caddy' -exec chmod 600 {} +
+sudo tee certs/mcp.caddy >/dev/null <<EOF
+# written by vm/mcp-cert: the bot builder for Microsoft Copilot, nothing else on this hostname
+$host {
+	tls /certs/mcp.crt /certs/mcp.key
+	route {
+		reverse_proxy /mcp* voice-builder:8010
+		respond 404
+	}
+}
+EOF
+if ! sudo docker compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >"$work/validate" 2>&1 </dev/null; then
+  sudo rm -f certs/mcp.caddy
+  echo "Caddy rejected the new site, nothing changed:"; tail -3 "$work/validate"; exit 1
+fi
+sudo docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile </dev/null >/dev/null 2>&1
+sleep 2
+
+code=$(curl -s -o /dev/null -w '%{http_code}' --resolve "$host:443:127.0.0.1" "https://$host/mcp" || true)
+if [ "$code" = "401" ]; then
+  echo "== https://$host/mcp works here: the certificate is accepted and the bot builder asks for a key, as it should"
+else
+  echo "== https://$host/mcp answered $code here (expected 401)"; curl -sS -o /dev/null --resolve "$host:443:127.0.0.1" "https://$host/mcp" || true
+fi
+public=$(sudo grep '^DOMAIN=' .env | cut -d= -f2- | tr -d "'\"")
+echo "== $host points to: $(getent hosts "$host" | awk '{print $1}' | tr '\n' ' ')(Microsoft needs the public IP $public, with port 443 open to the internet)"
+}
