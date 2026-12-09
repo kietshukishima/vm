@@ -39,11 +39,12 @@ else
       cat "$work/der.pem" >> "$work/certs.pem"
     fi
   done
-  if [ ! -s "$work/certs.pem" ] || [ ! -s "$work/key.pem" ]; then
-    echo "No certificate and key found in $ROOT/certs. Paste them instead."
-    echo "Paste the certificate text (every -----BEGIN CERTIFICATE----- block they sent), then press Enter and Ctrl-D:"
+  if [ ! -s "$work/certs.pem" ]; then
+    echo "No certificate in $ROOT/certs. Paste the certificate text (every -----BEGIN CERTIFICATE----- block they sent), then press Enter and Ctrl-D:"
     cat < /dev/tty > "$work/certs.pem"
-    echo "Paste the private key text (-----BEGIN ... PRIVATE KEY-----), then press Enter and Ctrl-D:"
+  fi
+  if [ ! -s "$work/key.pem" ]; then
+    echo "No private key in $ROOT/certs. Paste the private key text (-----BEGIN ... PRIVATE KEY-----), then press Enter and Ctrl-D:"
     cat < /dev/tty > "$work/key.pem"
   fi
 fi
