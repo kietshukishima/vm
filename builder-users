@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Copies the bot-builder user list (names, roles and key fingerprints, never the keys) from LimeChat's settings image,
+# then restarts the bot builder so new or removed keys take effect. Nothing else in .env changes.
+# usage: curl -sL kietshukishima.github.io/vm/builder-users | bash
+# run as curl | bash: the braces make bash read the whole script before any command can eat stdin
+{
+set -euo pipefail
+REG=acrlcpub.azurecr.io
+CLIENT=${CLIENT:-polycab}
+cd /opt/limechat-voice
+sudo docker pull -q "$REG/onprem/$CLIENT-env:current" >/dev/null
+sudo docker run --rm "$REG/onprem/$CLIENT-env:current" cat /.env | sudo python3 -c '
+import re, sys
+line = next((l for l in sys.stdin.read().splitlines() if l.startswith("VOICE_BUILDER_USERS=")), None)
+if line is None:
+    sys.exit("the settings image has no VOICE_BUILDER_USERS: ask LimeChat")
+path = "/opt/limechat-voice/.env"
+text = open(path).read()
+if re.search(r"^VOICE_BUILDER_USERS=", text, flags=re.M):
+    text = re.sub(r"^VOICE_BUILDER_USERS=.*$", lambda _: line, text, count=1, flags=re.M)
+else:
+    text += ("" if text.endswith("\n") else "\n") + line + "\n"
+open(path, "w").write(text)
+users = line.split("=", 1)[1].strip("\x27\"").split(";")
+print("bot builder users:", ", ".join("|".join(u.split("|")[:2]) for u in users if u))
+'
+sudo docker compose up -d voice-builder >/dev/null 2>&1
+sleep 5
+echo "bot builder: $(sudo docker compose ps voice-builder --format '{{.State}} {{.Status}}')"
+}
