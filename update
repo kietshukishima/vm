@@ -6,7 +6,7 @@
 set -euo pipefail
 REG=acrlcpub.azurecr.io
 CLIENT=${CLIENT:-polycab}
-SPACY=e8456a3e
+SPACY=2bda83d7
 LCVOICE=c1d3054b
 STUDIO=cfbc2efb
 
